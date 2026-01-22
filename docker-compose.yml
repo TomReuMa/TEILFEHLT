@@ -1,0 +1,88 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: spam-filter-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  rspamd:
+    image: rspamd/rspamd:latest
+    container_name: spam-filter-rspamd
+    ports:
+      - "11333:11333"  # Web UI
+      - "11334:11334"  # Worker
+    volumes:
+      - ./rspamd/local.d:/etc/rspamd/local.d
+      - ./rspamd/override.d:/etc/rspamd/override.d
+      - rspamd_data:/var/lib/rspamd
+    depends_on:
+      - redis
+    environment:
+      - REDIS_HOST=redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rspamc", "stat"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  spam-filter:
+    build: .
+    container_name: spam-filter-api
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./data:/data
+      - ./logs:/logs
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DB_PATH=/data/spam_filter.db
+      - LOG_LEVEL=INFO
+    depends_on:
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: spam-filter-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    # Uncomment for GPU support (NVIDIA)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  redis_data:
+    driver: local
+  rspamd_data:
+    driver: local
+  ollama_data:
+    driver: local
+
+networks:
+  default:
+    name: spam-filter-network
